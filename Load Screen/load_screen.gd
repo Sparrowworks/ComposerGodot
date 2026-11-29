@@ -7,7 +7,7 @@ func _ready() -> void:
 	Composer.finished_loading.connect(loading_finished)
 	set_process(false)
 
-func update_load_screen(progress: int) -> void:
+func update_load_screen(_path: String, progress: int) -> void:
 	$ProgressBar.value = progress
 
 func loading_finished(scene: Node) -> void:

@@ -11,7 +11,7 @@ ComposerGodot is a Godot 4 GDScript addon and a small demo project. The editor p
   - Running project: `godot --path .`
   - Headless import/check: `godot --headless --path . --editor --quit`
 - There is no compiled build step or package manifest. The distributable is assembled by `.github/workflows/release.yml` from the addon files, `README.md`, and `LICENSE`.
-- No test framework or test directory is present, so there is currently no automated test command or single-test command. Validate scene loading and signal behavior by running the project in the Godot editor or headless when possible.
+- No automated test suite is currently present. Validate scene loading and signal behavior by running the project in the Godot editor or headless when possible.
 
 ## Format and Lint
 
@@ -34,7 +34,8 @@ The static-checks workflow is in `.github/workflows/formatter.yml`. It currently
 - `plugin_composer.gd` adds/removes `Composer.gd` as an autoload while the editor plugin is enabled.
 - `load_scene()` starts a threaded resource load and serializes access with `_is_loading`.
 - `_check_loading_status()` polls `ResourceLoader` with a `Timer`.
-- `finished_loading` receives an instantiated `Node`; Composer attaches transfer metadata before deferring `add_child`.
+- `finished_loading` receives an instantiated `Node`; Composer attaches transfer metadata before deferring `add_child`. The busy state remains set until the node enters the tree.
+- When a replacement enters the tree, Composer updates `SceneTree.current_scene`. The default root replaces the initial scene; a custom root preserves its host nodes while Composer tracks its own loaded scene.
 - Loading is driven through the global autoload; the demo waits on `finished_initialising` before calling Composer when startup order may not yet be complete.
 
 The public API and signals are documented in `README.md`:

@@ -61,14 +61,12 @@ var _loading_timer: Timer = null
 var _current_loading_path: String = ""
 var _current_load_screen: Node = null
 var _current_scene: Node = null
+var _pending_scene: Node = null
+var _scene_to_replace: Node = null
 
 var _current_data: Dictionary[String, Variant] = {}
 
 func _enter_tree() -> void:
-	invalid_scene.connect(_on_invalid_scene)
-	failed_loading.connect(_on_failed_loading)
-	finished_loading.connect(_on_finished_loading)
-
 	root = get_tree().root
 	_setup_timer()
 
@@ -79,22 +77,32 @@ func load_scene(path_to_scene: String, data_to_transfer: Dictionary[String, Vari
 	if _is_loading: return
 
 	if !has_initialized: await finished_initialising
+	if _is_loading: return
 
-	var loader: Error = ResourceLoader.load_threaded_request(path_to_scene, "", is_using_subthreads, cache_mode)
-	if not ResourceLoader.exists(path_to_scene) or loader == null:
-		invalid_scene.emit(path_to_scene)
+	if !is_instance_valid(root) or !root.is_inside_tree():
+		push_error("Composer root must be a valid node inside the SceneTree.")
 		return
 
 	_is_loading = true
-
-	if _loading_timer == null: _setup_timer()
-
-	if _current_scene:
-		_current_scene.queue_free()
-		_current_scene = null
-
 	_current_loading_path = path_to_scene
 	_current_data = data_to_transfer
+
+	if not ResourceLoader.exists(path_to_scene):
+		_finish_load_error(path_to_scene, true)
+		return
+
+	var request_error: Error = ResourceLoader.load_threaded_request(path_to_scene, "", is_using_subthreads, cache_mode)
+	if request_error != OK:
+		_finish_load_error(path_to_scene, false)
+		return
+
+	if not is_instance_valid(_loading_timer):
+		await _setup_timer()
+
+	if not is_instance_valid(_loading_timer):
+		_finish_load_error(path_to_scene, false)
+		return
+
 	_loading_timer.start()
 
 ## Creates a loading screen using a path and adds it to the SceneTree.
@@ -106,7 +114,7 @@ func setup_load_screen(path_to_load_screen: String) -> Node:
 	_current_load_screen = load(path_to_load_screen).instantiate()
 
 	root.call_deferred("add_child",_current_load_screen)
-	root.call_deferred("move_child",_current_load_screen, get_child_count()-1)
+	root.call_deferred("move_child",_current_load_screen, -1)
 
 	return _current_load_screen
 
@@ -122,18 +130,19 @@ func _check_loading_status() -> void:
 
 	match load_status:
 		ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			invalid_scene.emit(_current_loading_path)
-			_loading_timer.stop()
-			return
+			_finish_load_error(_current_loading_path, true)
 		ResourceLoader.THREAD_LOAD_FAILED:
-			failed_loading.emit(_current_loading_path)
-			_loading_timer.stop()
-			return
+			_finish_load_error(_current_loading_path, false)
 		ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			updated_loading.emit(_current_loading_path, int(load_progress[0] * 100))
 		ResourceLoader.THREAD_LOAD_LOADED:
 			_loading_timer.stop()
-			finished_loading.emit(ResourceLoader.load_threaded_get(_current_loading_path).instantiate())
+			var loaded_resource: Resource = ResourceLoader.load_threaded_get(_current_loading_path)
+			if not (loaded_resource is PackedScene):
+				_finish_load_error(_current_loading_path, true)
+				return
+
+			_on_finished_loading((loaded_resource as PackedScene).instantiate())
 
 func _setup_timer() -> void:
 	_loading_timer = Timer.new()
@@ -144,7 +153,8 @@ func _setup_timer() -> void:
 
 	await _loading_timer.ready
 
-	has_initialized = true
+	if not has_initialized:
+		has_initialized = true
 
 func _on_finished_loading(scene: Node) -> void:
 	if unpack_data:
@@ -153,12 +163,48 @@ func _on_finished_loading(scene: Node) -> void:
 	else:
 		scene.set_meta("transferred_data", _current_data)
 
+	_scene_to_replace = _current_scene
+	if not is_instance_valid(_scene_to_replace):
+		_scene_to_replace = null
+		if root == get_tree().root:
+			_scene_to_replace = get_tree().current_scene
+
+	_pending_scene = scene
+	scene.tree_entered.connect(_on_scene_entered_tree.bind(scene), CONNECT_ONE_SHOT)
 	root.call_deferred("add_child", scene)
+	finished_loading.emit(scene)
+
+func _on_scene_entered_tree(scene: Node) -> void:
+	if scene != _pending_scene:
+		return
+
+	var previous_scene: Node = _scene_to_replace
 	_current_scene = scene
+	_pending_scene = null
+	_scene_to_replace = null
+	get_tree().current_scene = scene
+
+	if is_instance_valid(previous_scene) and previous_scene != scene:
+		previous_scene.queue_free()
 
 	_current_loading_path = ""
 	_is_loading = false
 	_current_data = {}
+
+func _finish_load_error(path: String, is_invalid: bool) -> void:
+	if is_instance_valid(_loading_timer):
+		_loading_timer.stop()
+
+	_current_loading_path = ""
+	_current_data = {}
+	_is_loading = false
+
+	if is_invalid:
+		_on_invalid_scene(path)
+		invalid_scene.emit(path)
+	else:
+		_on_failed_loading(path)
+		failed_loading.emit(path)
 
 func _on_invalid_scene(path: String) -> void:
 	printerr("Error: Invalid resource: " + path)
