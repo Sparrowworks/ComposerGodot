@@ -78,7 +78,7 @@ loading_activated()
 ```
 root: Node = get_tree().root
 ```
-+ A node which will be the parent of the loaded Scenes. Default is `/root`.
++ A node which will be the parent of the loaded Scenes. Default is `/root`. Composer sets `SceneTree.current_scene` to each loaded scene, including when using a custom root, while preserving unrelated host nodes under that custom root.
 
 **loading_timer_delay**
 ```
